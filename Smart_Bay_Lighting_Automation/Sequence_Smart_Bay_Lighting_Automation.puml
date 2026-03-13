@@ -1,0 +1,74 @@
+@startuml
+skinparam style strictuml
+autonumber
+
+actor "User / Kiosk" as U
+participant "Backend Cloud" as B
+control "Redis (Cache)" as R
+database "PostgreSQL" as DB
+control "Local Gateway\n(MQTT Broker)" as G
+participant "Smart Relay\n(ESP32-S3)" as D
+
+== Skenario 1: Start Booking ==
+
+U -> B : POST /api/v1/bookings/start
+activate B
+
+B -> DB : Update status_bay = 'ACTIVE'
+activate DB
+DB -->> B : 200 OK
+deactivate DB
+
+B -> R : Set bay_status = 'ON' 
+activate R
+R -->> B : 200 OK
+deactivate R
+
+alt#Gold #LightBlue Jalur Cloud-to-Local
+    B -> G : MQTT Publish (cmnd/light: ON)
+    activate G
+    G -> D : QoS 1: {"power": "ON"}
+    activate D
+    D -> D : Toggle Relay Physical
+    D -->> G : State: ON
+    deactivate D
+    G -->> B : ACK (Delivered)
+    deactivate G
+    B -->> U : <font color="green">200 OK</font> (Success)
+else #Pink Cloud Down / Internet Putus
+    Note over G, D: Local Gateway mengambil alih secara otomatis
+    G -> G : Check Local Schedule Cache
+    activate G
+    G -> D : Force {"power": "ON"}
+    deactivate G
+end
+deactivate B
+
+== Skenario 2: Extend Booking ==
+
+U -> B : PATCH /api/v1/bookings/{id}/extend
+activate B
+B -> DB : Update Duration in DB
+activate DB
+DB -->> B : 200 OK
+deactivate DB
+
+B -> R : Update TTL in Redis
+activate R
+R -->> B : 200 OK
+deactivate R
+
+B -->> U : <font color="green">200 OK</font> (Extended)
+deactivate B
+
+== Skenario 3: Recovery (Device Reboot) ==
+
+D -> G : MQTT Connect (Clean Session: False)
+activate D
+activate G
+G -->> D : <font color="green">Retained Message</font>: {"power": "ON"}
+deactivate G
+D -> D : Restore Relay State
+deactivate D
+
+@enduml

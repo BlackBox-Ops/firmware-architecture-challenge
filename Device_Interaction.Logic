@@ -1,0 +1,28 @@
+## Jawaban Soal Nomor 2: MQTT Implementation & Device Strategy
+
+Berdasarkan struktur payload JSON yang diberikan, berikut adalah desain implementasi teknis pada sisi perangkat (ESP32-S3):
+
+### 1. Desain Struktur Topik MQTT
+Topik disusun secara hierarkis untuk memastikan skalabilitas dan kemudahan monitoring:
+* **Command Topic (Downlink):** `venue/golf/bay-07/light/cmnd`
+    * Digunakan oleh Backend untuk mengirimkan instruksi (JSON payload) ke perangkat.
+* **State Topic (Uplink):** `venue/golf/bay-07/light/state`
+    * Digunakan oleh perangkat untuk melaporkan status aktual (ON/OFF) kembali ke Cloud.
+* **Availability Topic (LWT):** `venue/golf/bay-07/light/status`
+    * Digunakan untuk memantau apakah perangkat sedang Online atau Offline (menggunakan fitur Last Will and Testament).
+
+### 2. Strategi Subscription Perangkat
+* **Persistent Session:** Perangkat dikonfigurasi dengan `Clean Session = False`. Hal ini memastikan bahwa jika perangkat diskonek sebentar, broker akan menyimpan pesan yang masuk dan mengirimkannya segera setelah perangkat terhubung kembali.
+* **QoS 1 (At Least Once):** Digunakan pada topik perintah untuk menjamin bahwa setiap instruksi booking pasti diterima oleh perangkat, meskipun kondisi jaringan di lapangan tidak stabil.
+
+### 3. Logika Operasional ON/OFF
+Logika pada firmware perangkat bekerja dengan memparsing payload JSON secara real-time:
+* **Trigger ON:** Perangkat mengecek apakah `event` bernilai `booking_started`. Jika benar, perangkat akan mengaktifkan GPIO yang terhubung ke relay.
+* **Trigger OFF:** Perangkat memantau waktu atau menunggu pesan `booking_ended` untuk menonaktifkan relay.
+* **Feedback Loop:** Setiap kali terjadi perubahan status fisik pada relay, perangkat wajib mem-publish pesan ke `State Topic` sebagai konfirmasi bahwa perintah telah dieksekusi dengan sukses.
+
+### 4. Penanganan Idempotensi (Idempotency Handling)
+Untuk mencegah pemrosesan event yang sama berulang kali (akibat re-transmisi jaringan):
+* **Booking ID Tracking:** Perangkat menyimpan `booking_id` (misal: "abc-123") yang sedang aktif ke dalam memori RAM atau NVS (Non-Volatile Storage).
+* **Validation Logic:** Sebelum mengeksekusi perintah, perangkat membandingkan `booking_id` yang diterima dengan `booking_id` yang terakhir diproses. Jika ID sama dan status relay sudah sesuai, perangkat akan mengabaikan instruksi fisik tersebut dan hanya mengirimkan pesan konfirmasi status.
+* **State Verification:** Perangkat selalu melakukan pengecekan kondisi fisik GPIO (Hardware Level) sebelum melakukan *switching*. Hal ini mencegah trigger relay yang tidak perlu jika perangkat sudah berada dalam kondisi yang diinginkan.

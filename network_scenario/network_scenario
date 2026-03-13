@@ -1,0 +1,35 @@
+## Jawaban Soal Nomor 4: Networking & Scalability Strategy
+
+Skenario ini membutuhkan keseimbangan antara kemudahan instalasi (WiFi) dan reliabilitas sistem industri.
+
+### 1. IP Management
+* **Keputusan:** **DHCP dengan Static Reservation (IP Mac Binding).**
+* **Alasan:** Mengatur IP statis secara manual di setiap firmware ESP32 akan sangat menyulitkan saat scaling (maintenance nightmare). Dengan *Static Reservation* di sisi Router/Switch Layer 3:
+    * Perangkat tetap mendapatkan IP yang sama berdasarkan MAC Address.
+    * Memudahkan pemetaan (misal: Bay 1 selalu 192.168.1.10).
+    * Jika ada penggantian router, pengelolaan IP terpusat di satu tempat (router config).
+
+### 2. Monitoring Strategy
+* **Konektivitas:** Menggunakan mekanisme **MQTT Keep-Alive** dan **Heartbeat**. Perangkat akan mengirimkan sinyal kecil setiap 30-60 detik ke Broker.
+* **Deteksi Offline:** Memanfaatkan fitur **Last Will and Testament (LWT)** pada MQTT. Jika perangkat diskonek secara tidak wajar, Broker MQTT akan otomatis mengirimkan pesan "Offline" ke Backend. 
+* **Dashboard:** Menggunakan **Grafana** yang terhubung ke database InfluxDB/Prometheus untuk memvisualisasikan status uptime seluruh perangkat secara real-time.
+
+### 3. Handling Unstable Devices
+Jika perangkat sering diskonek, langkah investigasi saya adalah:
+1.  **Cek RSSI (Signal Strength):** Melalui log perangkat, cek kekuatan sinyal WiFi. Jika di bawah -70dBm, sinyal terlalu lemah.
+2.  **Cek Noise/Interferensi:** Karena menggunakan WiFi, frekuensi 2.4GHz sangat rentan gangguan. Saya akan mengecek kanal WiFi yang paling sepi.
+3.  **Langkah Perbaikan:** * Memasang WiFi Range Extender atau Access Point (AP) tambahan di dekat area bay.
+    * Mengimplementasikan **Exponential Backoff** pada firmware saat mencoba reconnect, agar router tidak "kebanjiran" request saat internet pulih.
+
+### 4. Remote Management
+* **Arsitektur:** Menggunakan **Reverse Proxy** atau **VPN Tunnel** (seperti WireGuard atau Tailscale) pada Local Gateway.
+* **Tools:**
+    * **OTA (Over-the-Air) Update:** Menggunakan dashboard (seperti ESP RainMaker atau custom dashboard) untuk update firmware jarak jauh.
+    * **Remote Terminal:** Akses SSH ke Local Gateway (Raspberry Pi/Docker) untuk mengecek log MQTT secara langsung tanpa harus ke lokasi.
+
+### 5. Multi-Venue Scaling
+* **Monitoring Health:** Menggunakan **Centralized Logging** (seperti ELK Stack atau Datadog). Setiap pesan MQTT akan menyertakan `venue_id` di dalam topiknya (misal: `venue_01/bay_07/...`).
+* **Avoid Single Point of Failure:**
+    * **Distributed Broker:** Setiap venue memiliki Broker MQTT lokal (Edge). Jika koneksi ke Cloud pusat mati, operasional venue tetap berjalan.
+    * **Load Balancer:** Di sisi Cloud, menggunakan Load Balancer untuk mendistribusikan trafik ke beberapa instance Backend Service.
+    * **Database Replication:** Menggunakan PostgreSQL master-slave replication untuk mencegah kehilangan data jika satu database bermasalah.

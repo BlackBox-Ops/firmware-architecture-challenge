@@ -1,0 +1,49 @@
+## Jawaban Soal Nomor 3: Debugging & Troubleshooting Scenarios
+
+### Problem 1: Light does not turn ON when booking starts
+Berikut adalah urutan investigasi (*Order of Investigation*) untuk menemukan akar masalah:
+
+1.  **Network & Connection Layer (MQTT Broker):**
+    * Cek apakah perangkat (ESP32) berstatus *Online* di MQTT Broker.
+    * Validasi: Gunakan *tool* seperti MQTT Explorer untuk melihat apakah pesan `booking_started` benar-benar ter-publish ke topik yang benar (`venue/golf/bay-07/light/cmnd`).
+2.  **Logic & Subscription Layer:**
+    * Pastikan perangkat men-subscribe topik yang tepat.
+    * Validasi: Cek log pada perangkat (melalui Serial Monitor) apakah pesan JSON tersebut diterima oleh perangkat atau justru tertahan di broker karena masalah *permission/ACL*.
+3.  **Payload & Parsing Layer:**
+    * Cek apakah format JSON yang dikirim Backend sesuai dengan yang diharapkan oleh Firmware.
+    * Validasi: Pastikan tidak ada kesalahan pengetikan pada kunci JSON (misal: `bay_id` vs `bay-id`).
+4.  **Hardware & Power Layer:**
+    * Jika log menunjukkan perintah diterima tapi lampu tidak nyala, cek tegangan pada pin GPIO dan modul relay.
+    * Validasi: Ukur apakah GPIO memberikan output HIGH dan pastikan *power supply* relay mencukupi.
+
+### Problem 2: Light turns OFF 10 minutes early
+Akar masalah biasanya terletak pada sinkronisasi waktu atau logika *timeout*. Berikut kemungkinan penyebab dan langkah validasinya:
+
+**Akar Masalah (Root Causes):**
+1.  **Clock Mismatch (Time Drift):** Jam pada ESP32 atau Local Gateway tidak sinkron dengan Server/Cloud (misal: selisih 10 menit karena tidak sinkron via NTP).
+2.  **Timezone Error:** Perbedaan penanganan zona waktu (UTC vs Waktu Lokal) antara Backend dan Perangkat.
+3.  **Early Termination Logic:** Backend mengirim pesan `booking_ended` lebih cepat karena adanya *bug* pada logika kalkulasi durasi di sisi server.
+4.  **Inconsistent TTL di Redis:** Data status di Redis kedaluwarsa (expired) lebih cepat dari jadwal asli.
+
+**Langkah Validasi (Validation Steps):**
+1.  **Audit Timestamp:** Bandingkan `end_time` pada payload JSON dengan waktu lokal saat lampu mati. Gunakan perintah `log` untuk mencatat waktu presisi saat relay berubah menjadi LOW.
+2.  **NTP Sync Check:** Pastikan perangkat melakukan sinkronisasi ke NTP server secara berkala dan cek status sinkronisasinya (`sntp_get_sync_status`).
+3.  **Trace Backend Logs:** Periksa log di Backend untuk melihat kapan tepatnya perintah `OFF` dikirimkan dan apa pemicunya.
+4.  **Monitor MQTT Traffic:** Gunakan MQTT Explorer untuk melihat apakah ada pesan `OFF` yang tidak terduga masuk ke broker sebelum waktunya.
+
+### Contoh Implementasi Logging untuk Debugging (ESP-IDF)
+Untuk memudahkan investigasi, perangkat akan mencetak log pada setiap tahap krusial:
+
+```c
+// Debugging log pada serial monitor
+if (msg_received) {
+    ESP_LOGI(TAG, "Pesan diterima di topik: %s", topic);
+    ESP_LOGI(TAG, "Payload: %s", payload);
+    
+    // Memastikan parsing berhasil
+    if (parse_json(payload) == ESP_OK) {
+        ESP_LOGI(TAG, "JSON valid. Memproses status relay...");
+    } else {
+        ESP_LOGE(TAG, "JSON tidak valid! Cek format payload dari Backend.");
+    }
+}
